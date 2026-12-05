@@ -226,6 +226,12 @@ def quality(log, month, threshold):
     calibration_fig, calibration_text = calibration(data)
     positives = tp + fn
     negatives = tn + fp
+    recall_text = (f"Обнаружено {number(tp)} из {number(positives)} подтверждённых инцидентов "
+                   f"({percent(tp, positives)})." if positives else "Подтверждённых инцидентов в этом периоде нет.")
+    verified_alerts = tp + fp
+    precision_text = (f"Среди {number(verified_alerts)} тревог с известным исходом подтвердились "
+                      f"{number(tp)} ({percent(tp, verified_alerts)})." if verified_alerts
+                      else "Тревог с известным исходом при этом пороге нет.")
     comparison = pd.DataFrame({
         "Показатель": ["Верные решения", "Обнаружено инцидентов", "Пропущено инцидентов", "Ложные тревоги"],
         "Модель": [percent(tp + tn, len(data)) if len(data) else "Нет данных", number(tp), number(fn), number(fp)],
@@ -256,6 +262,6 @@ def quality(log, month, threshold):
         "q_matrix": error_matrix(tn, fp, fn, tp), "q_groups": fig, "q_group_text": finding,
         "q_curve": threshold_curve(data, threshold), "q_weekly": weekly_fig, "q_weekly_text": weekly_text,
         "q_calibration": calibration_fig, "q_calibration_text": calibration_text,
-        "q_comparison": comparison,
+        "q_comparison": comparison, "q_trust": f"{recall_text} {precision_text}",
         "q_scenario": scenario,
     }

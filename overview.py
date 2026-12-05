@@ -81,6 +81,7 @@ def load_handling(path=DATA):
     return pd.DataFrame({
         "month": created.dt.tz_convert("Europe/Moscow").dt.strftime("%Y-%m"),
         "fp": verdict.eq("False Positive"),
+        "resolved": verdict.eq("Решён"),
         "missing_verdict": verdict.isin(["", "Не указан"]),
         "rule": cards["Правило корреляции SIEM"],
         "dates_missing": ~both,
@@ -105,10 +106,11 @@ def handling_bars(counts, ticks, axis, height):
 def handling_summary(cards, month):
     part = cards if month == ALL else cards.loc[cards.month.eq(month)]
     false_alarms = part.loc[part.fp, "rule"]
-    names = false_alarms.str.split("~~||~~", regex=False).explode().str.strip().dropna()
+    names = part.rule.str.split("~~||~~", regex=False).explode().str.strip().dropna()
     pairs = names[names.ne("")].reset_index().drop_duplicates(["EntityId", "rule"])
-    ranked = pairs.groupby("rule", sort=True).size().sort_values(ascending=False, kind="stable").head(5)
-    missing_rule = len(false_alarms) - pairs.EntityId.nunique()
+    false_pairs = pairs.loc[pairs.EntityId.isin(false_alarms.index)]
+    ranked = false_pairs.groupby("rule", sort=True).size().sort_values(ascending=False, kind="stable").head(5)
+    missing_rule = len(false_alarms) - false_pairs.EntityId.nunique()
     rule_ticks = [
         "<br>".join(line.replace("_ ", "_") for line in wrap(name.replace("_", "_ "), 23))
         for name in ranked.index
@@ -121,6 +123,14 @@ def handling_summary(cards, month):
                                  text="Нет ложных тревог с указанным правилом")
     noise = (f"Вердикт False Positive у {number(len(false_alarms))} из {number(len(part))} карточек "
              f"({percent(len(false_alarms), len(part))}). Без названия правила: {number(missing_rule)}.")
+    rule_context = ""
+    if not ranked.empty:
+        leader = ranked.index[0]
+        linked = part.loc[pairs.loc[pairs.rule.eq(leader), "EntityId"]]
+        rule_context = (f"Число карточек с правилом {leader} за выбранный период составляет {number(len(linked))}. "
+                        f"Вердикт False Positive получили {number(linked.fp.sum())}, "
+                        f"вердикт «Решён» получили {number(linked.resolved.sum())}. "
+                        "Перед изменением правила проверим, какие карточки с вердиктом «Решён» перестанут попадать в очередь.")
     scan = part.loc[part.rule.eq("GL_FW_S04_Host_Port_Scan")]
     scan_text = (f"Правило GL_FW_S04_Host_Port_Scan указано единственным в {number(len(scan))} карточках. "
                  f"Без вердикта осталось {number(scan.missing_verdict.sum())}, "
@@ -143,7 +153,7 @@ def handling_summary(cards, month):
     coverage = (f"В расчёте {number(len(minutes))} из {number(len(part))} карточек. "
                 f"Хотя бы одна дата отсутствует у {number(missing_dates)}, "
                 f"порядок дат нарушен у {number(len(part) - len(minutes) - missing_dates)}.")
-    return {"rule_chart": rules_fig, "noise_summary": noise, "scan_text": scan_text, "time_chart": time_fig,
+    return {"rule_chart": rules_fig, "noise_summary": noise, "rule_context": rule_context, "scan_text": scan_text, "time_chart": time_fig,
             "time_summary": timing, "time_coverage": coverage}
 
 

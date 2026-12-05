@@ -350,16 +350,22 @@ class Explanations:
                            ticktext=axis_labels(labels, 24), tickfont_size=12)
         water.update_xaxes(title_text="Логарифм шансов")
         observations = []
-        for field, value in top.items():
+        table_fields = dict.fromkeys([*top.index, "Алерт", "Команда", "CMDLINE"])
+        for field in table_fields:
+            value = fields[field]
             derived = field not in card.columns
             v = prepared[field].iloc[0] if derived else card[field].iloc[0]
-            if pd.isna(v):
+            if field in ("Алерт", "Команда", "CMDLINE"):
+                items = [" ".join(item.split()) for item in parse_json_list(v) if item.strip()]
+                content = " · ".join(items)
+                shown = content if len(content) <= 160 else content[:159].rstrip() + "…"
+                if not shown:
+                    shown = "Поле пустое"
+            elif pd.isna(v):
                 shown = (f"Доля неизвестна. До масштабирования подставлено {fmt(self.private_share_median, 1)}"
                          if field == "src_is_private" else "нет значения")
             elif derived and isinstance(v, (float, np.floating)):
                 shown = f"{v:.6g}"
-            elif field in ("Команда", "CMDLINE", "Алерт"):
-                shown = f"Элементов в исходном поле: {len(parse_json_list(v))}"
             else:
                 shown = str(v)[:130]
             observations.append({"Поле": field, "Происхождение": "Вычислено" if derived else "Карточка",
