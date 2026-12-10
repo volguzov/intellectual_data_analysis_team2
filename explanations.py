@@ -58,6 +58,70 @@ def bars(values, axis, color):
     return bars
 
 
+def importance_comparison(fields, team_ids):
+    absolute = fields.abs()
+    team_mean = absolute.loc[team_ids].mean()
+    overall_mean = absolute.mean()
+    leaders = team_mean.nlargest(3).index.union(overall_mean.nlargest(3).index, sort=False)
+    rows = np.arange(len(leaders))
+    rightmost = max(team_mean.max(), overall_mean.max())
+    fig = go.Figure()
+    for label, mean, offset, symbol, color in [
+        ("Набор № 2 (8 карточек)", team_mean, -0.17, "circle", BLUE),
+        ("Вся учебная выборка (320)", overall_mean, 0.17, "diamond", "#844971"),
+    ]:
+        values = mean.loc[leaders]
+        fig.add_scatter(
+            name=label, x=values.tolist(), y=(rows + offset).tolist(), mode="markers+text",
+            marker=dict(symbol=symbol, color=color, size=10),
+            text=[fmt(value) for value in values],
+            textposition=["middle left" if value >= 0.8 * rightmost else "middle right" for value in values],
+            textfont=dict(size=12),
+            customdata=[FIELD_LABELS.get(field, field) for field in leaders],
+            hovertemplate=f"%{{customdata}}<br>{label}: %{{text}}<extra></extra>",
+        )
+    chart_style(fig, 345)
+    fig.update_layout(showlegend=True, legend=dict(orientation="h", x=1, xanchor="right", y=1.02, yanchor="bottom"),
+                      margin_t=58, margin_r=18)
+    fig.update_yaxes(tickmode="array", tickvals=rows.tolist(), ticktext=axis_labels(leaders, 20),
+                     range=[len(leaders) - 0.5, -0.5], tickfont_size=12)
+    fig.update_xaxes(title_text="Средний |SHAP|", rangemode="tozero")
+    return fig
+
+
+def contribution_waterfall(base, top, tail, raw_score, boundary):
+    fields = [*top.index, "Остальные 63"]
+    labels = ["База", *fields, "Итог"]
+    changes = [*top.values, tail]
+    levels = base + np.cumsum([0.0, *changes])
+    fig = go.Figure(go.Bar(
+        orientation="h", y=fields, base=levels[:-1].tolist(), x=changes, width=0.62,
+        marker_color=["#b45529" if value > 0 else TEAL for value in changes],
+        customdata=[[FIELD_LABELS.get(field, field), ("+" if value > 0 else "") + fmt(value)]
+                    for field, value in zip(fields, changes)],
+        hovertemplate="%{customdata[0]}<br>Вклад: %{customdata[1]}<extra></extra>",
+    ))
+    for level, previous, following in zip(levels, labels, labels[1:]):
+        fig.add_shape(type="line", x0=level, x1=level, y0=previous, y1=following,
+                      layer="below", line=dict(color="#8b9ba8", width=1))
+    fig.add_scatter(x=[base, raw_score], y=["База", "Итог"], mode="markers",
+                    marker=dict(size=12, color="#192e46", line=dict(color="white", width=1.5)),
+                    customdata=[fmt(base), fmt(raw_score)],
+                    hovertemplate="%{y}: %{customdata}<extra></extra>")
+    chart_style(fig, 548)
+    fig.add_vline(x=boundary, layer="below", line=dict(color="#23394f", dash="dash", width=2))
+    fig.add_annotation(x=boundary, y=1, yref="paper", yshift=6, yanchor="bottom",
+                       text=f"Порог {fmt(boundary)}", showarrow=False)
+    ticktext = [f"База · {fmt(base)}", *axis_labels(fields, 24), f"Итог · {fmt(raw_score)}"]
+    fig.update_yaxes(type="category", categoryorder="array", categoryarray=labels, autorange="reversed",
+                     tickmode="array", tickvals=labels, ticktext=ticktext, tickfont_size=12)
+    low, high = min(levels.min(), raw_score, boundary), max(levels.max(), raw_score, boundary)
+    padding = max((high - low) * 0.06, 0.1)
+    fig.update_xaxes(title_text="Логарифм шансов", range=[low - padding, high + padding])
+    fig.update_layout(margin_t=34)
+    return fig
+
+
 def source_threshold_chart(cards, threshold):
     fig = go.Figure()
     for verdict, marker, color in [("Инцидент", "circle", BLUE), ("Ложная тревога", "diamond", "#ac491c")]:
@@ -132,8 +196,7 @@ class Explanations:
         if (self.team.outcome.value_counts().to_dict() != dict.fromkeys(OUTCOMES, 2)
                 or len(fields.columns) != 73 or set(fields) != set(self.mapping.source_column)):
             raise ValueError("Состав набора отличается от учебной версии 3.7.")
-        top = fields.abs().mean().nlargest(5)
-        self.global_fig = bars(top, "Средний |SHAP|", BLUE)
+        self.global_fig = importance_comparison(fields, self.team.index)
         archive = COURSE.parent / "3.3_XAI_данные.zip"
         with ZipFile(archive) as z:
             spec = json.loads(z.read("spec.json").decode("utf-8-sig"))
@@ -143,9 +206,10 @@ class Explanations:
             raise ValueError("PDP относится к другому прогону модели.")
         points = pdp.loc[pdp.feature.eq("alert_words")].groupby("raw_value")["mean_proba"].mean()
         first, last = 100 * points.iloc[0], 100 * points.iloc[-1]
-        self.pdp_summary = (f"При заданной длине {points.index[0]:g} и {points.index[-1]:g} слов средние оценки составляют "
-                            f"{fmt(first, 2)}% и {fmt(last, 2)}% соответственно. "
-                            f"Разница {fmt(last - first, 2)} процентного пункта.")
+        self.pdp_summary = (f"При длине {points.index[0]:g} слов средняя оценка модели была {fmt(first, 2)}%, "
+                            f"а при длине {points.index[-1]:g} слов составила {fmt(last, 2)}%. "
+                            f"За весь этот переход она выросла всего на {fmt(last - first, 2)} процентного пункта. "
+                            "У отдельной карточки изменение может быть другим.")
         self.pdp_fig = go.Figure(go.Scatter(x=points.index.tolist(),
                                             y=(100 * points).tolist(), mode="lines+markers"))
         chart_style(self.pdp_fig, 260)
@@ -330,25 +394,7 @@ class Explanations:
 
         top = fields.reindex(fields.abs().nlargest(10).index)
         tail = fields.drop(top.index).sum()
-        labels = ["База", *top.index, "Остальные 63", "Итог"]
-        water = go.Figure(go.Waterfall(orientation="h", y=labels, x=[base, *top.values, tail, 0],
-                                      customdata=[fmt(v) for v in (base, *top.values, tail, raw_score)],
-                                      hovertemplate="%{y}: %{customdata}<extra></extra>",
-                                      measure=["absolute", *(["relative"] * 11), "total"],
-                                      increasing=dict(marker_color="#b45529"), decreasing=dict(marker_color=TEAL),
-                                      totals=dict(marker_color=BLUE)))
-        chart_style(water, 548)
-        boundary = float(logit(self.model.threshold))
-        water.add_vline(x=boundary, line=dict(color="#23394f", dash="dash", width=2))
-        water.add_annotation(x=boundary, y=1, yref="paper", yshift=6, yanchor="bottom",
-                             text=f"Порог {fmt(boundary, 2)}", showarrow=False)
-        water.add_scatter(x=[raw_score], y=["Итог"], mode="markers",
-                          marker=dict(size=10, color="#192e46", line=dict(color="white", width=1.5)),
-                          hovertemplate=f"Итог модели {fmt(raw_score, 3)}<extra></extra>")
-        water.update_layout(margin_t=34)
-        water.update_yaxes(autorange="reversed", type="category", tickmode="array", tickvals=labels,
-                           ticktext=axis_labels(labels, 24), tickfont_size=12)
-        water.update_xaxes(title_text="Логарифм шансов")
+        water = contribution_waterfall(base, top, tail, raw_score, float(logit(self.model.threshold)))
         observations = []
         table_fields = dict.fromkeys([*top.index, "Алерт", "Команда", "CMDLINE"])
         for field in table_fields:

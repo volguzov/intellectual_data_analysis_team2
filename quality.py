@@ -38,11 +38,14 @@ def load_predictions():
 
 
 def error_matrix(tn, fp, fn, tp):
-    counts = [[tn, fp], [fn, tp]]
+    labels = [
+        [f"Верно без<br>тревоги<br><b>{number(tn)}</b>", f"Ложная<br>тревога<br><b>{number(fp)}</b>"],
+        [f"Пропущено<br><b>{number(fn)}</b>", f"Обнаружено<br><b>{number(tp)}</b>"],
+    ]
     fig = go.Figure(go.Heatmap(
         z=[[0, 1], [1, 0]], x=["Тревоги нет", "Тревога"], y=["Легитимно", "Инцидент"],
-        text=[[number(cell) for cell in row] for row in counts], texttemplate="%{text}",
-        textfont=dict(size=20, color="#172e3a"), hovertemplate="Аналитик: %{y}<br>Модель: %{x}<br>Карточек: %{text}<extra></extra>",
+        text=labels, texttemplate="%{text}", textfont=dict(size=14, color="#172e3a"),
+        hovertemplate="Аналитик: %{y}<br>Модель: %{x}<br>%{text}<extra></extra>",
         colorscale=[[0, "#e9eff5"], [1, "#f5dece"]], zmin=0, zmax=1,
         showscale=False, xgap=4, ygap=4,
     ))
@@ -249,6 +252,7 @@ def quality(log, month, threshold):
                      f"По проверяемым карточкам было {number(base_fn)} пропусков и {number(base_fp)} ложных тревог.")
     return {
         "q_threshold_label": f"Порог тревоги · {threshold}%",
+        "q_workload": f"Всего тревог по журналу: {number(workload)}",
         "q_fn": number(fn),
         "q_fn_detail": (f"Из {number(fn + tp)} подтверждённых · {percent(fn, fn + tp)}"
                         if fn + tp else "Нет подтверждённых инцидентов"),

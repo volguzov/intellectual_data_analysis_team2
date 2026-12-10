@@ -142,17 +142,26 @@ def handling_summary(cards, month):
     bucket = pd.cut(minutes, [0, 15, 60, 240, 1440, float("inf")], labels=intervals, right=False)
     distribution = bucket.value_counts(sort=False)
     time_fig = handling_bars(distribution, intervals, "Карточки", 270)
-    if len(minutes):
+    measured = len(minutes)
+    if measured <= 1:
+        time_fig.update_xaxes(tickmode="linear", dtick=1)
+    sample = f"Карточек с измеренной длительностью: {number(measured)} из {number(len(part))}"
+    if measured == 0:
+        timing = f"{sample}. Длительность оценить нельзя."
+    elif measured == 1:
+        duration = minutes.iloc[0]
+        value, unit = (duration / 1440, "сут.") if duration >= 1440 else (duration, "мин.")
+        duration_text = f"{value:.1f}".replace(".", ",")
+        timing = f"{sample}. От взятия до закрытия этой карточки прошло {duration_text} {unit}"
+    else:
         median, p90 = minutes.quantile([.5, .9])
         median_text = f"{median:.1f}".replace(".", ",")
         p90_text = f"{p90:.1f}".replace(".", ",")
-        timing = f"Медиана {median_text} мин. 90% интервалов укладываются в {p90_text} мин."
-    else:
-        timing = "Нет карточек с измеримой длительностью."
+        timing = (f"{sample} ({percent(measured, len(part))}). Медиана {median_text} мин. "
+                  f"90% измеренных интервалов укладываются в {p90_text} мин.")
     missing_dates = int(part.dates_missing.sum())
-    coverage = (f"В расчёте {number(len(minutes))} из {number(len(part))} карточек. "
-                f"Хотя бы одна дата отсутствует у {number(missing_dates)}, "
-                f"порядок дат нарушен у {number(len(part) - len(minutes) - missing_dates)}.")
+    coverage = (f"Хотя бы одна дата отсутствует у {number(missing_dates)} карточек, "
+                f"порядок дат нарушен у {number(len(part) - measured - missing_dates)}.")
     return {"rule_chart": rules_fig, "noise_summary": noise, "rule_context": rule_context, "scan_text": scan_text, "time_chart": time_fig,
             "time_summary": timing, "time_coverage": coverage}
 
@@ -191,8 +200,14 @@ def overview(counts, month):
     if data.empty:
         raise ValueError(f"За выбранный период нет карточек: {month}")
     daily = data.groupby("day")["cards"].sum().sort_index()
-    days = pd.date_range(daily.index.min(), daily.index.max(), freq="D")
+    days = pd.date_range(dates.min(), dates.max(), freq="D")
+    if month != ALL:
+        days = days[days.to_period("M") == pd.Period(month, freq="M")]
     daily = daily.reindex(days, fill_value=0)
+    empty_days = int(daily.eq(0).sum())
+    day_coverage = (f"Дней без записей в выгрузке: {number(empty_days)} из {number(len(days))}. "
+                    "Полнота регистрации в эти дни неизвестна."
+                    if empty_days else "В каждый день показанного периода в выгрузке есть карточки.")
     by_kind = data.groupby("kind")[["cards", "missing"]].sum()
     top = by_kind.sort_values(["cards", "kind"], ascending=[False, True]).head(6).copy()
     top["rate"] = 100 * top["missing"] / top["cards"]
@@ -216,7 +231,7 @@ def overview(counts, month):
     fig.update_yaxes(rangemode="tozero", gridcolor="#e4ebee", title_text="Карточки", tickformat=",~f")
     return {
         "span": f"С {date_label(days[0])} по {date_label(days[-1])}",
-        "volume": number(total),
+        "volume": number(total), "day_coverage": day_coverage,
         "missing_rate": percent(missing, total),
         "missing_detail": f"{number(missing)} из {number(total)}",
         "peak_value": number(peak),
