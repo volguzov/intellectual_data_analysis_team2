@@ -1,5 +1,6 @@
 """Обзор карточек SOC из задания 1. Каждая карточка выгрузки учитывается один раз."""
 
+from html import escape
 from pathlib import Path
 from textwrap import wrap
 
@@ -219,11 +220,22 @@ def overview(counts, month):
     missing = int(data["missing"].sum())
     peak_day = daily.idxmax()
     peak = int(daily.max())
+    peak_details = {}
+    peak_days = daily.index[daily.eq(peak)]
+    for day, kinds in data.loc[data["day"].isin(peak_days)].groupby("day"):
+        largest = kinds["cards"].max()
+        leaders = kinds.loc[kinds["cards"].eq(largest), "kind"].sort_values()
+        lines = [
+            f"{escape(kind)}: {number(largest)} из {number(peak)} ({percent(largest, peak)})"
+            for kind in leaders
+        ]
+        peak_details[day] = "<br>Чаще всего в этот день:<br>" + "<br>".join(lines)
 
     fig = go.Figure(go.Bar(
         x=[day.strftime("%Y-%m-%d") for day in days], y=daily.tolist(),
         marker=dict(color=[BLUE if value == peak else "#718da9" for value in daily], line_width=0),
-        hovertemplate="%{x|%d.%m.%Y}<br>Карточек: %{y:,d}<extra></extra>",
+        customdata=[peak_details.get(day, "") for day in days],
+        hovertemplate="%{x|%d.%m.%Y}<br>Карточек: %{y:,d}%{customdata}<extra></extra>",
     ))
     chart_style(fig, 235)
     fig.update_layout(bargap=0.08)
